@@ -285,20 +285,6 @@ namespace Recipe.API.Migrations
                         .IsUnique();
 
                     b.ToTable("Users");
-
-                    b.HasData(
-                        new
-                        {
-                            Id = 1,
-                            CreatedAt = new DateTime(2025, 8, 20, 0, 0, 0, 0, DateTimeKind.Utc),
-                            Email = "admin@recipeapi.com",
-                            FirstName = "Admin",
-                            IsActive = true,
-                            LastName = "User",
-                            PasswordHash = "$2a$11$8Z9QX5JrJ5F1kV7wE8X.VuJ7QpD8K2F1nN5L6P9R3S8T4U7V2W9X0Y",
-                            Role = "Admin",
-                            Username = "admin"
-                        });
                 });
 
             modelBuilder.Entity("Recipe.API.Entities.Ingredient", b =>

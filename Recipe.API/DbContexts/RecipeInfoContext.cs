@@ -34,21 +34,21 @@ namespace Recipe.API.DbContexts
                 entity.Property(e => e.CreatedAt).HasDefaultValueSql("datetime('now')");
             });    
             
-            modelBuilder.Entity<User>().HasData(
-                new User
-                {
-                    Id = 1,
-                    Username = "admin",
-                    // This is the hash for "Admin123!" - DO NOT use in production
-                    PasswordHash = "$2a$11$8Z9QX5JrJ5F1kV7wE8X.VuJ7QpD8K2F1nN5L6P9R3S8T4U7V2W9X0Y",
-                    FirstName = "Admin",
-                    LastName = "User",
-                    Email = "admin@recipeapi.com",
-                    Role = "Admin",
-                    CreatedAt = new DateTime(2025, 8, 20, 0, 0, 0, DateTimeKind.Utc),
-                    IsActive = true
-                }
-            );
+            //modelBuilder.Entity<User>().HasData(
+            //    new User
+            //    {
+            //        Id = 1,
+            //        Username = "admin",
+            //        // This is the hash for "Admin123!" - DO NOT use in production
+            //        PasswordHash = "$2a$11$8Z9QX5JrJ5F1kV7wE8X.VuJ7QpD8K2F1nN5L6P9R3S8T4U7V2W9X0Y",
+            //        FirstName = "Admin",
+            //        LastName = "User",
+            //        Email = "admin@recipeapi.com",
+            //        Role = "Admin",
+            //        CreatedAt = new DateTime(2025, 8, 20, 0, 0, 0, DateTimeKind.Utc),
+            //        IsActive = true
+            //    }
+            //);
 
 
             modelBuilder.Entity<Entities.Recipe>()

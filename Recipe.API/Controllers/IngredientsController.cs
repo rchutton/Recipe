@@ -3,7 +3,8 @@ using Recipe.API.Models;
 using Recipe.API.Services;
 using Microsoft.AspNetCore.JsonPatch;
 using Microsoft.AspNetCore.Authorization;
-
+using Recipe.API.DbContexts;
+using Microsoft.EntityFrameworkCore;
 
 namespace Recipe.API.Controllers
 {
@@ -14,28 +15,41 @@ namespace Recipe.API.Controllers
     {
         private readonly ILogger<IngredientsController> _logger;
         private readonly LocalMailService _mailService;
+        private readonly RecipeInfoContext _context;
 
         public IngredientsController(ILogger<IngredientsController> logger,
-            LocalMailService mailService)
+            LocalMailService mailService, RecipeInfoContext context)
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _mailService = mailService ?? throw new ArgumentNullException(nameof(mailService));
+            _context = context ?? throw new ArgumentNullException(nameof(_context));
         }
 
         [HttpGet]
-        public ActionResult<IEnumerable<IngredientDto>> GetIngredients(int recipeId)
+        public async Task<ActionResult<IEnumerable<IngredientDto>>> GetIngredients(int recipeId)
         {
             try
             {    
-                var recipe = RecipesDataStore.Current.Recipes.FirstOrDefault(r => r.Id == recipeId);
+                var recipe = await _context.Recipes.AnyAsync(r => r.Id == recipeId);
 
-                if (recipe == null)
+                if (!recipe)
                 {
                     _logger.LogInformation($"Recipe with id {recipeId} not found when accessing Ingredients.");
                     return NotFound();
                 }
 
-                return Ok(recipe.Ingredients);
+                var ingredients = await _context.Ingredients
+                    .Where(i => i.RecipeId == recipeId)
+                    .Select(i => new IngredientDto
+                    {
+                        Id = i.Id,
+                        Name = i.Name,
+                        Quantity = i.Quantity,
+                        Unit = i.Unit
+                    })
+                    .ToListAsync();
+
+                return Ok(ingredients);
             }
             catch (Exception ex)
             {
@@ -45,142 +59,203 @@ namespace Recipe.API.Controllers
         }
 
         [HttpGet("{ingredientId}", Name = "GetIngredient")]
-        public ActionResult<IngredientDto> GetIngredient(int recipeId, int ingredientId)
+        public async Task<ActionResult<IngredientDto>> GetIngredient(int recipeId, int ingredientId)
         {
-            var recipe = RecipesDataStore.Current.Recipes.FirstOrDefault(r => r.Id == recipeId);
-            
-            if (recipe == null)
+            try
             {
-                return NotFound();
-            }
-            var ingredient = recipe.Ingredients.FirstOrDefault(i => i.Id == ingredientId);
+                var ingredients = await _context.Ingredients
+                    .Where(i => i.RecipeId == recipeId && i.Id == ingredientId)
+                    .Select(i => new IngredientDto
+                    {
+                        Id = i.Id,
+                        Name = i.Name,
+                        Quantity = i.Quantity,
+                        Unit = i.Unit
+                    })
+                    .FirstOrDefaultAsync();
 
-            if (ingredient == null)
-            {
-                return NotFound();
+                if (ingredients == null)
+                {
+                    _logger.LogInformation($"Ingredient with id {ingredientId} not found when accessing Ingredients for recipe with id {recipeId}.");
+                    return NotFound();
+                }
+
+                return Ok(ingredients);
             }
-            return Ok(ingredient);
+            catch (Exception ex)
+            {
+                _logger.LogCritical($"Exception while getting ingredients for recipe with id {recipeId}.", ex);
+                return StatusCode(StatusCodes.Status500InternalServerError, "An error occurred while processing your request.");
+            }
         }
 
         [HttpPost]
-        public ActionResult<IngredientDto> CreateIngredient(int recipeId, IngredientForCreationDto ingredient)
+        public async Task<ActionResult<IngredientDto>> CreateIngredient(int recipeId, IngredientForCreationDto ingredient)
         {
-            var recipe = RecipesDataStore.Current.Recipes.FirstOrDefault(r => r.Id == recipeId);
-            
-            if (recipe == null)
+            try
             {
-                return NotFound();
+                if (!ModelState.IsValid)
+                {
+                    return BadRequest(ModelState);
+                }
+
+                var recipe = await _context.Recipes.FirstOrDefaultAsync(r => r.Id == recipeId);
+
+                if (recipe == null)
+                {
+                    _logger.LogInformation($"Recipe with id {recipeId} not found when accessing Ingredients.");
+                    return NotFound();
+                }
+
+                var newIngredient = new Entities.Ingredient(
+                    ingredient.Name,
+                    ingredient.Quantity ?? string.Empty,
+                    ingredient.Unit ?? string.Empty)
+                {
+                    RecipeId = recipeId
+                };
+
+                _context.Ingredients.Add(newIngredient);
+                await _context.SaveChangesAsync();
+
+                var newIngredientDto = new IngredientDto
+                {
+                    Id = newIngredient.Id,
+                    Name = newIngredient.Name,
+                    Quantity = newIngredient.Quantity,
+                    Unit = newIngredient.Unit
+                };
+
+                _mailService.Send("New Ingredient Created", $"A new ingredient '{newIngredient.Name}' has been created for recipe '{recipe.Title}'.");
+
+                return CreatedAtRoute("GetIngredient",
+                    new { recipeId = recipeId, ingredientId = newIngredientDto.Id },
+                    newIngredientDto);
             }
-            var maxIngredientId = recipe.Ingredients.Count > 0 ? recipe.Ingredients.Max(i => i.Id) : 0;
-            var newIngredient = new IngredientDto
+            catch (Exception ex)
             {
-                Id = ++maxIngredientId,
-                Name = ingredient.Name,
-                Quantity = ingredient.Quantity,
-                Unit = ingredient.Unit
-            };
-            
-            recipe.Ingredients.Add(newIngredient);
-            _mailService.Send("New Ingredient Added", $"Ingredient {newIngredient.Name} has been added to recipe {recipe.Title}.");
-            
-            return CreatedAtRoute("GetIngredient", 
-                new 
-                { 
-                    recipeId = recipeId,
-                    ingredientId = newIngredient.Id
-                },
-                newIngredient);
+                _logger.LogCritical($"Exception while creating ingredient for recipe with id {recipeId}.", ex);
+                return StatusCode(StatusCodes.Status500InternalServerError, "An error occurred while processing your request.");
+            }
         }
 
         [HttpPut("{ingredientid}")]
-        public ActionResult UpdateIngredient(int recipeId, int ingredientId, IngredientForUpdateDto ingredient)
+        public async Task<ActionResult> UpdateIngredient(int recipeId, int ingredientId, IngredientForUpdateDto ingredient)
         {
-            var recipe = RecipesDataStore.Current.Recipes.FirstOrDefault(r => r.Id == recipeId);
-            
-            if (recipe == null)
+            try
             {
-                return NotFound();
+                if (!ModelState.IsValid)
+                {
+                    return BadRequest(ModelState);
+                }
+
+                var existingIngredient = await _context.Ingredients
+                    .FirstOrDefaultAsync(i => i.Id == ingredientId && i.RecipeId == recipeId);
+
+                if (existingIngredient == null)
+                {
+                    return NotFound();
+                }
+
+                existingIngredient.Name = ingredient.Name;
+                existingIngredient.Quantity = ingredient.Quantity;
+                existingIngredient.Unit = ingredient.Unit;
+
+                await _context.SaveChangesAsync();
+
+                var recipe = await _context.Recipes.FirstOrDefaultAsync(r => r.Id == recipeId);
+
+                _mailService.Send("Ingredient Updated", $"Ingredient {existingIngredient.Name} has been updated in recipe with id {recipeId}.");
+
+                return NoContent();
             }
-
-            var ingredientFromStore = recipe.Ingredients.FirstOrDefault(i => i.Id == ingredientId);
-
-            if (ingredientFromStore == null)
+            catch (Exception ex)
             {
-                return NotFound();
+                _logger.LogCritical($"Exception while updating ingredient with id {ingredientId} for recipe with id {recipeId}.", ex);
+                return StatusCode(StatusCodes.Status500InternalServerError, "An error occurred while processing your request.");
             }
-
-            ingredientFromStore.Name = ingredient.Name;
-            ingredientFromStore.Quantity = ingredient.Quantity;
-            ingredientFromStore.Unit = ingredient.Unit;
-            
-            _mailService.Send("Ingredient Updated", $"Ingredient {ingredientFromStore.Name} has been updated in recipe {recipe.Title}.");
-            
-            return NoContent();
         }
 
         [HttpPatch("{ingredientid}")]
-        public ActionResult PartialUpdateIngredient(int recipeId, int ingredientId, JsonPatchDocument<IngredientForUpdateDto> patchDoc)
+        public async Task<ActionResult> PartialUpdateIngredient(int recipeId, int ingredientId, JsonPatchDocument<IngredientForUpdateDto> patchDoc)
         {
-            var recipe = RecipesDataStore.Current.Recipes.FirstOrDefault(r => r.Id == recipeId);
-            
-            if (recipe == null)
+            try
             {
-                return NotFound();
+                if (patchDoc == null)
+                {
+                    return BadRequest("Pacth document cannot be null");
+                }
+
+                var existingIngredient = await _context.Ingredients
+                    .FirstOrDefaultAsync(i => i.Id == ingredientId && i.RecipeId == recipeId);
+
+                if (existingIngredient == null)
+                {
+                    return NotFound();
+                }
+
+                var ingredientToPatch = new IngredientForUpdateDto()
+                {
+                    Name = existingIngredient.Name,
+                    Quantity = existingIngredient.Quantity,
+                    Unit = existingIngredient.Unit
+                };
+
+                patchDoc.ApplyTo(ingredientToPatch, ModelState);
+
+                if (!ModelState.IsValid)
+                {
+                    return BadRequest(ModelState);
+                }
+
+                if (!TryValidateModel(ingredientToPatch))
+                {
+                    return BadRequest(ModelState);
+                }
+
+                existingIngredient.Name = ingredientToPatch.Name;
+                existingIngredient.Quantity = ingredientToPatch.Quantity;
+                existingIngredient.Unit = ingredientToPatch.Unit;
+
+                await _context.SaveChangesAsync();
+
+                var recipe = await _context.Recipes.FirstOrDefaultAsync(r => r.Id == recipeId);
+                _mailService.Send("Ingredient Partially Updated", $"Ingredient {existingIngredient.Name} has been partially updated in recipe {recipe?.Title}.");
+
+                return NoContent();
             }
-
-            var ingredientFromStore = recipe.Ingredients.FirstOrDefault(i => i.Id == ingredientId);
-
-            if (ingredientFromStore == null)
+            catch (Exception ex)
             {
-                return NotFound();
+                _logger.LogCritical($"Exception while partially updating ingredient with id {ingredientId} for recipe with id {recipeId}.", ex);
+                return StatusCode(StatusCodes.Status500InternalServerError, "An error occurred while processing your request.");
             }
-
-            var ingredientToPatch = new IngredientForUpdateDto()
-            {
-                Name = ingredientFromStore.Name,
-                Quantity = ingredientFromStore.Quantity,
-                Unit = ingredientFromStore.Unit
-            };
-
-            patchDoc.ApplyTo(ingredientToPatch, ModelState);
-            
-            if (!ModelState.IsValid)
-            {
-                return BadRequest(ModelState);
-            }
-
-            if (!TryValidateModel(ingredientToPatch))
-            {
-                return BadRequest(ModelState);
-            }
-
-            ingredientFromStore.Name = ingredientToPatch.Name;
-            ingredientFromStore.Quantity = ingredientToPatch.Quantity;
-            ingredientFromStore.Unit = ingredientToPatch.Unit;
-            
-            _mailService.Send("Ingredient Partially Updated", $"Ingredient {ingredientFromStore.Name} has been partially updated in recipe {recipe.Title}.");
-            
-            return NoContent();
         }
 
         [HttpDelete("{ingredientId}")]
-        public ActionResult DeleteIngredient(int recipeId, int ingredientId)
+        public async Task<ActionResult> DeleteIngredient(int recipeId, int ingredientId)
         {
-            var recipe = RecipesDataStore.Current.Recipes.FirstOrDefault(r => r.Id == recipeId);
-            
-            if (recipe == null)
+            try
             {
-                return NotFound();
+                var ingredientToDelete = await _context.Ingredients
+                    .FirstOrDefaultAsync(i => i.Id == ingredientId && i.RecipeId == recipeId);
+
+                if (ingredientToDelete == null)
+                {
+                    return NotFound();
+                }
+
+                _context.Ingredients.Remove(ingredientToDelete);
+                await _context.SaveChangesAsync();
+
+                _mailService.Send("Ingredient Deleted", $"Ingredient {ingredientToDelete.Name} has been deleted from recipe with id {recipeId}.");
+
+                return NoContent();
             }
-            var ingredient = recipe.Ingredients.FirstOrDefault(i => i.Id == ingredientId);
-            if (ingredient == null)
+            catch (Exception ex)
             {
-                return NotFound();
+                _logger.LogCritical($"Exception while deleting ingredient with id {ingredientId} for recipe with id {recipeId}.", ex);
+                return StatusCode(StatusCodes.Status500InternalServerError, "An error occurred while processing your request.");
             }
-            recipe.Ingredients.Remove(ingredient);
-            _mailService.Send("Ingredient Deleted", $"Ingredient {ingredient.Name} has been deleted from recipe {recipe.Title}.");
-            
-            return NoContent();
         }
     }
 }

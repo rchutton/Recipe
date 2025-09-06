@@ -25,9 +25,21 @@ namespace Recipe.API.Controllers
         }
 
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<RecipeDto>>> GetRecipes()
+        public async Task<ActionResult<IEnumerable<RecipeDto>>> GetRecipes([FromQuery] string? search, [FromQuery] bool? isFavourite)
         {
             var recipes = await _recipeRepository.GetRecipesAsync();
+
+            if (!string.IsNullOrEmpty(search))
+            {
+                recipes = recipes.Where(r =>
+                    r.Title.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                    r.Description.Contains(search, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (isFavourite.HasValue && isFavourite.Value)
+            {
+                recipes = recipes.Where(r => r.IsFavourite);
+            }
 
             var recipesToReturn = new List<RecipeDto>();
             foreach (var recipe in recipes)
@@ -82,8 +94,6 @@ namespace Recipe.API.Controllers
 
             return Ok(recipeToReturn);
         }
-
-        // Fix for CS7036: Pass required 'id' and 'recipeId' parameters when creating new Ingredient instances
 
         [HttpPost]
         public async Task<ActionResult<RecipeDto>> CreateRecipe(RecipeForCreationDto recipe)

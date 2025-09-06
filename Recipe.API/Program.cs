@@ -104,6 +104,25 @@ if (app.Environment.IsDevelopment())
 
     try
     {
+        // Create admin user if it doesn't exist
+        var existingAdmin = await userService.GetUserByUsernameAsync("admin");
+        if (existingAdmin == null)
+        {
+            await userService.CreateUserAsync(
+                username: "admin",
+                password: "Admin123!",  // Use your desired admin password here
+                firstName: "Admin",
+                lastName: "User",
+                email: "admin@recipeapi.com",
+                role: "Admin"
+            );
+            logger.LogInformation("Admin user created successfully - admin / Admin123!");
+        }
+        else
+        {
+            logger.LogInformation("Admin user already exists.");
+        }
+        
         var existingUser = await userService.GetUserByUsernameAsync("testUser");
 
         if (existingUser == null)
